@@ -27,6 +27,8 @@ export class ComputerScreen {
     // Video sync
     this.videoDuration = 0;
     this.pendingSyncTimestamp = undefined; // Sync timestamp queued if metadata not loaded
+    this.pendingSyncAt = 0; // performance.now() when the queued timestamp arrived
+    this.videoStarted = false; // The video downloads only once started: near the screen or clicked
   }
 
   loadAssets() {
@@ -52,7 +54,7 @@ export class ComputerScreen {
     this.video.loop = true;
     this.video.crossOrigin = "anonymous";
     this.video.muted = true;
-    this.video.preload = "auto";
+    this.video.preload = "none";
     this.video.playsInline = true; // Prevent fullscreen on iOS
     this.video.setAttribute("webkit-playsinline", "true"); // iOS 9 fallback
 
@@ -86,7 +88,7 @@ export class ComputerScreen {
       
       // If we have a pending sync timestamp, apply it now that metadata is loaded
       if (this.pendingSyncTimestamp !== undefined) {
-        this._seekToTimestamp(this.pendingSyncTimestamp);
+        this._seekToTimestamp(this.pendingSyncTimestamp, this.pendingSyncAt);
         this.pendingSyncTimestamp = undefined;
       }
     });
@@ -100,17 +102,19 @@ export class ComputerScreen {
     // Video sync will be requested after network connects (see requestVideoSync method)
   }
 
-  _seekToTimestamp(serverTimestamp) {
+  _seekToTimestamp(serverTimestamp, receivedAt = performance.now()) {
     if (!this.video) return;
     
     // If metadata isn't loaded yet, queue for later
     if (this.videoDuration === 0) {
       this.pendingSyncTimestamp = serverTimestamp;
+      this.pendingSyncAt = receivedAt;
       return;
     }
 
-    // Seek to the timestamp on the server (handle looping)
-    const loopedTime = serverTimestamp % (this.videoDuration * 1000); // Convert duration to ms
+    // Seek to the timestamp on the server (handle looping), plus the time since it arrived
+    const elapsed = performance.now() - receivedAt;
+    const loopedTime = (serverTimestamp + elapsed) % (this.videoDuration * 1000); // Convert duration to ms
     const seekTime = loopedTime / 1000; // Convert back to seconds for currentTime
     this.video.currentTime = seekTime;
   }
@@ -140,6 +144,10 @@ export class ComputerScreen {
   }
 
   update(deltaT) {
+    if (this.isPlaying && !this.videoStarted && this._isNear()) {
+      this._startVideo();
+    }
+
     // Always update video texture to show current frame
     if (this.video && this.videoTexture) {
       // Update texture if video is ready
@@ -175,7 +183,19 @@ export class ComputerScreen {
 
   play() {
     if (!this.video) return;
+    this.isPlaying = true;
+    // update() starts the video once the player comes near
+    if (this.videoStarted || this._isNear()) this._startVideo();
+  }
 
+  _isNear() {
+    if (!this.screenMesh) return false;
+    const screenWorldPos = this.screenMesh.getWorldPosition(new THREE.Vector3());
+    return this.camera.position.distanceTo(screenWorldPos) < this.maxAudioDistance;
+  }
+
+  _startVideo() {
+    this.videoStarted = true;
     console.log('%c▶️ Computer screen video playing', 'color: cyan; font-weight: bold');
     
     // On mobile, always start muted to avoid fullscreen behavior
@@ -198,7 +218,6 @@ export class ComputerScreen {
         console.error('%c❌ Video play failed:', 'color: red', retryError);
       });
     });
-    this.isPlaying = true;
   }
 
   pause() {
@@ -247,6 +266,13 @@ export class ComputerScreen {
 
   _unmute() {
     if (!this.video) return;
+
+    // Clicking the screen before the player has come near starts it
+    if (!this.videoStarted) {
+      this.isPlaying = true;
+      this._startVideo();
+      return;
+    }
 
     // Toggle mute state
     if (this.video.muted) {

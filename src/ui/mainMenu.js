@@ -620,7 +620,7 @@ export class MainMenu {
     `;
 
     const loadingGif = document.createElement("img");
-    loadingGif.src = "./assets/cyberia_loading.gif";
+    loadingGif.src = "./assets/cyberia_loading.webp";
     loadingGif.style.cssText = `
       width: 220px;
       height: 220px;

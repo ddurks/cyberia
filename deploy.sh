@@ -34,8 +34,21 @@ echo "   Assets (1h cache)..."
 aws s3 sync dist/assets "s3://$BUCKET_NAME/assets" \
   --cache-control "public, max-age=3600" \
   --exclude "*.DS_Store" \
+  --exclude "*.glb" \
   --delete \
   --region us-east-2
+
+# GLBs are mostly uncompressed geometry (they gzip to about half), but S3 serves
+# them as binary/octet-stream, which CloudFront won't compress. Upload them
+# pre-gzipped instead. -n keeps the bytes (and so the ETag) identical between
+# deploys. The sync above skips *.glb, so a deleted model stays in the bucket
+# until removed by hand.
+echo "   GLBs (gzipped, 1h cache)..."
+find dist/assets -name "*.glb" | while read -r f; do
+  gzip -9nc "$f" | aws s3 cp - "s3://$BUCKET_NAME/${f#dist/}" --only-show-errors \
+    --content-encoding gzip --content-type model/gltf-binary \
+    --cache-control "public, max-age=3600" --region us-east-2
+done
 
 echo "   index.html (no cache)..."
 aws s3 cp dist/index.html "s3://$BUCKET_NAME/index.html" \
