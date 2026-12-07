@@ -128,17 +128,8 @@ export class MultiplayerManager {
       // Set position from snapshot data
       model.position.set(playerData.x, playerData.y, playerData.z);
 
-      // Calculate initial rotation from velocity (same as we do in update)
-      const initialSpeed = Math.sqrt(
-        playerData.vx * playerData.vx + playerData.vz * playerData.vz,
-      );
-      if (initialSpeed > 0.1) {
-        const angle = Math.atan2(-playerData.vx, -playerData.vz) + Math.PI;
-        model.quaternion.setFromAxisAngle(new THREE.Vector3(0, 1, 0), angle);
-      } else {
-        // Idle - use default rotation (will be corrected when they start moving)
-        model.quaternion.setFromAxisAngle(new THREE.Vector3(0, 1, 0), 0);
-      }
+      // Default rotation (corrected when they start moving)
+      model.quaternion.setFromAxisAngle(new THREE.Vector3(0, 1, 0), 0);
       model.scale.set(0.25, 0.25, 0.25); // Same scale as local player
 
       // Set up animations
@@ -177,12 +168,8 @@ export class MultiplayerManager {
           playerData.y,
           playerData.z,
         ),
-        targetRotation: playerData.yaw + Math.PI,
-        velocity: new THREE.Vector3(
-          playerData.vx,
-          playerData.vy,
-          playerData.vz,
-        ),
+        // How the model moved last frame (snapshots carry no velocities)
+        velocity: new THREE.Vector3(),
         grounded: playerData.grounded,
         name: playerData.name,
         nameTag,
@@ -211,8 +198,6 @@ export class MultiplayerManager {
 
     // Update target position from snapshot
     player.targetPosition.set(playerData.x, playerData.y, playerData.z);
-    player.targetRotation = playerData.yaw;
-    player.velocity.set(playerData.vx, playerData.vy, playerData.vz);
     player.grounded = playerData.grounded;
 
     // Update physics debug sphere position
@@ -277,6 +262,8 @@ export class MultiplayerManager {
       const isStationary = speed < 0.1;
 
       // Optimize: Skip interpolation for stationary players who are already at target
+      const lastX = player.model.position.x;
+      const lastZ = player.model.position.z;
       if (!isStationary || distanceToTarget > 0.1) {
         // Only interpolate if moving OR if there's significant position error
         const lerpFactor = LerpSystem.PRESETS.SMOOTH; // 0.15
@@ -287,6 +274,15 @@ export class MultiplayerManager {
           lerpFactor; // Subtract capsule radius
         player.model.position.z +=
           (player.targetPosition.z - player.model.position.z) * lerpFactor;
+      }
+      // Their velocity is how the model moved toward the snapshots: it faces
+      // that way, runs and leaves footprints, and stops when they do
+      if (delta > 0) {
+        player.velocity.set(
+          (player.model.position.x - lastX) / delta,
+          0,
+          (player.model.position.z - lastZ) / delta,
+        );
       }
 
       // Calculate rotation from velocity direction (like local player does)

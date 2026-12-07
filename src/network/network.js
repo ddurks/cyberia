@@ -31,10 +31,11 @@ export class NetworkClient {
     this.playerName = "Player";
     this.coatColor = { r: 255, g: 255, b: 255 };
 
-    // Snapshots carry a player's name and coat, and a mob's state, only when
-    // first seen or changed: the last ones, by id
-    this.playerLooks = new Map();
-    this.mobLooks = new Map();
+    // Snapshots carry only what changed since the last one: the players in
+    // view, the mobs and our own position as they now stand, by index
+    this.players = new Map();
+    this.mobs = new Map();
+    this.you = null;
 
     // Callbacks
     this.onConnected = null;
@@ -90,11 +91,13 @@ export class NetworkClient {
         token,
         name: this.playerName,
         join: () => ({ coatColor: this.coatColor }),
+        v: 1,
         onWelcome: (welcome) => {
           this.connected = true;
           this.playerId = welcome.playerId;
-          this.playerLooks.clear();
-          this.mobLooks.clear();
+          this.players.clear();
+          this.mobs.clear();
+          this.you = null;
           if (this.onConnected) {
             this.onConnected(this.playerId);
           }
@@ -206,27 +209,29 @@ export class NetworkClient {
 
   // Private methods
 
-  // Fill in what the snapshot left out (names, coats, mob state) from the
-  // last values sent
-  _fillSnapshot(msg) {
-    for (const p of msg.p || []) {
-      if ("name" in p) {
-        this.playerLooks.set(p.id, { name: p.name, coatColor: p.coatColor });
-      } else {
-        Object.assign(p, this.playerLooks.get(p.id));
-      }
+  // Apply a snapshot's changes to what we have, and give back the whole:
+  // { you, p: players in view, m: mobs }
+  _applySnapshot(msg) {
+    for (const i of msg.g || []) this.players.delete(i);
+    for (const [i, id, name, c] of msg.n || []) {
+      const coatColor = c && { r: c[0], g: c[1], b: c[2] };
+      this.players.set(i, { id, name, coatColor });
     }
-    for (const m of msg.m || []) {
-      if ("isAlive" in m) {
-        this.mobLooks.set(m.id, {
-          isAlive: m.isAlive,
-          health: m.health,
-          animation: m.animation,
-        });
-      } else {
-        Object.assign(m, this.mobLooks.get(m.id));
-      }
+    for (const [i, x, y, z, grounded] of msg.p || []) {
+      Object.assign(this.players.get(i), { x, y, z, grounded });
     }
+    for (const [i, id, isAlive, health, animation] of msg.mn || []) {
+      this.mobs.set(i, { ...this.mobs.get(i), id, isAlive, health, animation });
+    }
+    for (const [i, x, y, z, isMoving] of msg.m || []) {
+      Object.assign(this.mobs.get(i), { x, y, z, isMoving });
+    }
+    if (msg.you) this.you = { x: msg.you[0], y: msg.you[1], z: msg.you[2] };
+    return {
+      you: this.you,
+      p: Array.from(this.players.values()),
+      m: Array.from(this.mobs.values()),
+    };
   }
 
   _handleWorldMessage(msg) {
@@ -251,12 +256,14 @@ export class NetworkClient {
         }
         break;
 
-      case "s": // Snapshot
-        this._fillSnapshot(msg);
+      case "s": {
+        // Snapshot: changes, applied to what we have
+        const snapshot = this._applySnapshot(msg);
         if (this.onSnapshot) {
-          this.onSnapshot(msg);
+          this.onSnapshot(snapshot);
         }
         break;
+      }
 
       case "err":
         console.error("World server error:", msg.msg);
