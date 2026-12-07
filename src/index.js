@@ -230,20 +230,6 @@ if (MULTIPLAYER_ENABLED) {
     }
   };
 
-  // Progress callback - real progress from server
-  networkClient.onProgress = (percent, elapsed) => {
-    if (mainMenu && mainMenu.isLoading) {
-      mainMenu.setLoadingProgress(percent);
-    }
-  };
-
-  // Detailed progress callback - stage information from server
-  networkClient.onProgressDetailed = (progressData) => {
-    if (mainMenu && mainMenu.isLoading) {
-      mainMenu.setDetailedProgress(progressData);
-    }
-  };
-
   // Chat message callback - display chat bubbles above players
   networkClient.onChat = (chatMsg) => {
     // Find the player to display chat above them
@@ -274,8 +260,32 @@ if (MULTIPLAYER_ENABLED) {
     }
   };
 
+  // Connection status in the corner (online is set by onConnected)
+  const setOnlineStatus = (className, html) => {
+    const onlineStatusDiv = document.getElementById("online-status");
+    if (onlineStatusDiv) onlineStatusDiv.className = className;
+    const statusText = document.getElementById("status-text");
+    if (statusText) statusText.innerHTML = html;
+  };
+
+  networkClient.onConnection = (status) => {
+    if (status === "reconnecting") setOnlineStatus("offline", "reconnecting");
+    else if (status === "offline") setOnlineStatus("offline", "offline");
+  };
+
+  networkClient.onFull = (kind) => {
+    setOnlineStatus(
+      "offline full",
+      kind === "game"
+        ? "Cyberia is full right now"
+        : "The drawvidverse is full right now — trying again shortly",
+    );
+  };
+
   networkClient.onConnected = (playerId) => {
     multiplayerManager.setLocalPlayerId(playerId);
+    if (miniMap) miniMap.setLocalPlayerId(playerId);
+    if (offScreenIndicators) offScreenIndicators.setLocalPlayerId(playerId);
     _playerJustConnected = true;
     const onlineStatusDiv = document.getElementById("online-status");
     if (onlineStatusDiv) onlineStatusDiv.className = "online";
@@ -294,11 +304,10 @@ if (MULTIPLAYER_ENABLED) {
       multiplayerManager.handleSnapshot(snapshot);
       _msgRecvCount++; // Track received messages
 
-      // Calculate ping from server timestamp
-      if (snapshot.t && _pingStart > 0) {
-        _pingTime = performance.now() - _pingStart;
+      // Round trip, as last timed by the connection's pings
+      if (networkClient.rtt !== undefined) {
+        _pingTime = networkClient.rtt;
       }
-      _pingStart = performance.now(); // Start new ping measurement
 
       // Update online count (snapshot.p contains other players, +1 for self)
       const statusText = document.getElementById("status-text");
@@ -445,8 +454,10 @@ if (MULTIPLAYER_ENABLED) {
   }
 
   networkClient.onBootstrapRequired = () => {
-    // Uploading world bootstrap
-    const bootstrap = worldGenerator.generateBootstrap(128, 128, 1.0);
+    // Uploading world bootstrap (the one we have, if the server restarted)
+    const bootstrap =
+      networkClient.bootstrap ||
+      worldGenerator.generateBootstrap(128, 128, 1.0);
     networkClient.uploadBootstrap(bootstrap);
   };
 
@@ -514,101 +525,37 @@ if (MULTIPLAYER_ENABLED) {
       mainMenu.setLoadingStatus("Contacting Local Commissariat...");
     }
 
-    if (config.mode === "direct") {
-      // Local development: direct connection to world server
-      const { LOCAL_DEV_TOKEN } = await import("./core/config.js");
-      networkClient
-        .connectDirectly(
-          config.worldServerUrl,
-          LOCAL_DEV_TOKEN,
-          randomCoatColor,
-        )
-        .then(() => {
-          networkAttemptComplete = true;
-          if (mainMenu && mainMenu.isOpen) {
-            mainMenu.close();
-          }
-          checkAllLoadingComplete();
-        })
-        .catch((err) => {
-          console.error("❌ Network error:", err);
-          // Hide character customizer and show offline mode
-          if (mainMenu) {
-            mainMenu.close();
-          }
-          // Show offline mode message
-          const onlineStatusDiv = document.getElementById("online-status");
-          if (onlineStatusDiv) onlineStatusDiv.className = "offline";
-          const statusText = document.getElementById("status-text");
-          if (statusText) statusText.innerHTML = "offline";
-          // Hide loading elements
-          const loadingBg = document.getElementById("loading-bg");
-          if (loadingBg) loadingBg.style.display = "none";
-          const loadingImg = document.getElementById("loading");
-          if (loadingImg) loadingImg.style.display = "none";
-          // Show HUD for offline mode
-          const hudContainer = document.getElementById("hud-container");
-          if (hudContainer) hudContainer.classList.add("visible");
-          networkAttemptComplete = true;
-          checkAllLoadingComplete();
-        });
-    } else if (config.mode === "matchmaker") {
-      // Production: connect through matchmaker
-      if (mainMenu && mainMenu.isLoading) {
-        mainMenu.setLoadingStatus("Establishing Link to Central Authority...");
-      }
-      networkClient
-        .connectToMatchmaker(config.matchmakerUrl)
-        .then(() => {
-          if (mainMenu && mainMenu.isLoading) {
-            mainMenu.setLoadingStatus(
-              "Requesting World Allocation from State Planning Committee...",
-            );
-          }
-          return networkClient.createAndJoinWorld(
-            "cyberia",
-            null,
-            randomCoatColor,
-          );
-        })
-        .then(() => {
-          networkAttemptComplete = true;
-          if (mainMenu && mainMenu.isOpen) {
-            mainMenu.close();
-          }
-          checkAllLoadingComplete();
-        })
-        .catch((err) => {
-          console.error("❌ Network error:", err);
-          // Hide character customizer and show offline mode
-          if (mainMenu) {
-            mainMenu.close();
-          }
-          // Show offline mode message
-          const onlineStatusDiv = document.getElementById("online-status");
-          if (onlineStatusDiv) onlineStatusDiv.className = "offline";
-          const statusText = document.getElementById("status-text");
-          if (statusText) statusText.innerHTML = "offline";
-          // Hide loading elements
-          const loadingBg = document.getElementById("loading-bg");
-          if (loadingBg) loadingBg.style.display = "none";
-          const loadingImg = document.getElementById("loading");
-          if (loadingImg) loadingImg.style.display = "none";
-          // Show HUD for offline mode
-          const hudContainer = document.getElementById("hud-container");
-          if (hudContainer) hudContainer.classList.add("visible");
-          networkAttemptComplete = true;
-          checkAllLoadingComplete();
-        });
-    }
+    // Direct connection to the world server
+    const { LOCAL_DEV_TOKEN } = await import("./core/config.js");
+    networkClient
+      .connectDirectly(config.worldServerUrl, LOCAL_DEV_TOKEN, randomCoatColor)
+      .then(() => {
+        networkAttemptComplete = true;
+        if (mainMenu && mainMenu.isOpen) {
+          mainMenu.close();
+        }
+        checkAllLoadingComplete();
+      })
+      .catch((err) => {
+        // Play offline meanwhile; the connection keeps trying, and the
+        // status corner says how it's going
+        console.error("❌ Network error:", err);
+        // Hide character customizer and show offline mode
+        if (mainMenu) {
+          mainMenu.close();
+        }
+        // Hide loading elements
+        const loadingBg = document.getElementById("loading-bg");
+        if (loadingBg) loadingBg.style.display = "none";
+        const loadingImg = document.getElementById("loading");
+        if (loadingImg) loadingImg.style.display = "none";
+        // Show HUD for offline mode
+        const hudContainer = document.getElementById("hud-container");
+        if (hudContainer) hudContainer.classList.add("visible");
+        networkAttemptComplete = true;
+        checkAllLoadingComplete();
+      });
   }
-
-  networkClient.onDisconnected = () => {
-    const onlineStatusDiv = document.getElementById("online-status");
-    if (onlineStatusDiv) onlineStatusDiv.className = "offline";
-    const statusText = document.getElementById("status-text");
-    if (statusText) statusText.innerHTML = "offline";
-  };
 }
 
 const world = new CANNON.World();
@@ -978,7 +925,6 @@ let _msgSentCount = 0;
 let _msgRecvCount = 0;
 let _lastNetStatsUpdate = 0;
 let _pingTime = 0;
-let _pingStart = 0;
 let _playerJustConnected = false;
 
 function animate() {

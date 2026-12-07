@@ -128,11 +128,7 @@ export class ComputerScreen {
   }
 
   requestVideoSync() {
-    if (!this.networkClient?.worldWs) return;
-
-    if (this.networkClient.worldWs.readyState === WebSocket.OPEN) {
-      this.networkClient.worldWs.send(JSON.stringify({ t: "getVideoSync" }));
-    }
+    this.networkClient?.send({ t: "getVideoSync" });
   }
 
   spawn(position) {

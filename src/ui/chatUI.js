@@ -259,17 +259,15 @@ export class ChatUI {
   }
 
   submitChat(text) {
-    if (!this.networkClient || !this.networkClient.worldWs) {
+    if (!this.networkClient) {
       return;
     }
 
     try {
-      this.networkClient.worldWs.send(
-        JSON.stringify({
-          t: "chat",
-          text: text.substring(0, 256), // Enforce length limit
-        }),
-      );
+      this.networkClient.send({
+        t: "chat",
+        text: text.substring(0, 256), // Enforce length limit
+      });
     } catch (error) {
       console.error("[ChatUI] Error sending chat:", error);
     }

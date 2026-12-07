@@ -41,7 +41,7 @@ export class MultiplayerManager {
     if (!snapshot) return;
 
     // Handle local player state from server (server sends it in 'you' field)
-    if (snapshot.you && snapshot.you.id === this.localPlayerId) {
+    if (snapshot.you) {
       if (this.onServerState) {
         this.onServerState(snapshot.you);
       }

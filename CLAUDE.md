@@ -102,13 +102,7 @@ cyberia/
 
 Connects directly to `wss://world-cyberia.drawvid.com` (nginx → ws://localhost:7777 on Lightsail).
 
-On WebSocket open, both `auth` and `join` are sent immediately (no JWT — server uses open access):
-```js
-this.worldWs.onopen = () => {
-  this._sendToWorld({ t: "auth", token: "no-auth" });
-  this._sendToWorld({ t: "join", name: this.playerName, coatColor: this.coatColor });
-};
-```
+The connection is the shared drawvidverse client, `src/network/drawvid-net.js` with `wire.js` (copies: re-run `tools/scripts/copy-wire.sh ../cyberia/src/network` from drawvidverse after either changes there). `network.js` loads them as classic scripts (Vite `?url`; bundled, their UMD check breaks) and calls `DrawvidNet.connect`, which sends `auth` + `join` (`coatColor`), pings, and reconnects after a restart or a dropped link. Snapshots send a player's name/coat and the mob's isAlive/health/animation only when first seen or changed; `network.js` fills them in from the last values.
 
 `src/core/config.js` has `PRODUCTION.worldServerUrl = "wss://world-cyberia.drawvid.com"` and `mode: "direct"`.
 

@@ -66,6 +66,11 @@ textarea {
                0 0 30px rgba(0, 255, 0, 0.4);
 }
 
+#online-status.full {
+  white-space: normal;
+  max-width: 60vw;
+}
+
 #online-status.offline {
   color: rgba(128, 128, 128, 0.8);
   animation: flash 2s ease-in-out infinite;
